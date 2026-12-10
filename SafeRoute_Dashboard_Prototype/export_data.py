@@ -139,6 +139,15 @@ def simplify_line(pts: list[tuple[float, float]], max_pts: int = 16) -> list[lis
     return [[round(x, 5), round(y, 5)] for x, y in sampled]
 
 
+def haversine_m(lon1: float, lat1: float, lon2: float, lat2: float) -> float:
+    """Fast approximate distance in meters between two WGS84 points."""
+    rlat1, rlat2 = math.radians(lat1), math.radians(lat2)
+    dlat = rlat2 - rlat1
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(rlat1) * math.cos(rlat2) * math.sin(dlon / 2) ** 2
+    return 6371000.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
 def export_all() -> dict:
     if not GPKG.exists():
         raise FileNotFoundError(f"GeoPackage not found: {GPKG}")
@@ -205,10 +214,20 @@ def export_all() -> dict:
             }
         )
 
-    # 2. Top exposed road segments across all 4 zones
+    # 2. Load water_legacy points for dist_water calculation (Etape 2.4)
+    water_pts = []
+    for row in conn.execute("SELECT geom FROM water_legacy"):
+        gtype, geom = parse_gpkg_geom(row["geom"])
+        pts_list = [geom] if gtype == "LineString" else (geom if gtype == "MultiLineString" else [])
+        for part in pts_list:
+            step = max(1, len(part) // 6)
+            for x, y in part[::step]:
+                water_pts.append((x, y))
+
+    # 3. Top exposed road segments across all 4 zones
     exposed_roads = []
     seen_uids = set()
-    # Fetch top 200 per grid_id so every zone (Tunis, Ariana, Manouba, Ben Arous) is well represented
+    # Fetch top 220 per grid_id so every zone (Tunis, Ariana, Manouba, Ben Arous) is well represented
     for p in places:
         gid = p["grid_id"]
         sql = """
@@ -220,7 +239,9 @@ def export_all() -> dict:
             FROM road_rp50_exposure e
             JOIN roads_legacy r ON e.road_uid = r.road_uid
             JOIN road_weather_grid rw ON e.road_uid = rw.road_uid
-            WHERE rw.grid_id = ? AND e.max_depth_m > 0
+            WHERE rw.grid_id = ?
+              AND e.max_depth_m > 0
+              AND r.fclass NOT IN ('residential', 'unclassified', 'footway', 'path', 'cycleway', 'steps', 'pedestrian', 'track', 'service')
             ORDER BY (e.max_depth_m * (0.4 + e.mapped_flood_fraction)) DESC, e.road_length_m DESC
             LIMIT 220
         """
@@ -239,6 +260,8 @@ def export_all() -> dict:
                         paths.append(simplify_line(part))
             if not paths:
                 continue
+            mid = paths[0][len(paths[0]) // 2]
+            dist_water = min((haversine_m(mid[0], mid[1], wx, wy) for wx, wy in water_pts), default=0.0)
             exposed_roads.append(
                 {
                     "uid": uid,
@@ -249,6 +272,8 @@ def export_all() -> dict:
                     "depth_m": round(float(row["max_depth_m"] or 0.0), 3),
                     "frac": round(float(row["mapped_flood_fraction"] or 0.0), 4),
                     "dclass": row["max_depth_class"] or "",
+                    "dist_water": round(dist_water, 1),
+                    "mid": mid,
                     "paths": paths,
                 }
             )
@@ -291,6 +316,47 @@ def export_all() -> dict:
             }
         )
 
+    # 4. Facilities (353 équipements) attached to nearest exposed road (Etape 2.5)
+    facilities = []
+    for row in conn.execute("SELECT fid, geom, fclass, name FROM facilities"):
+        gtype, geom = parse_gpkg_geom(row["geom"])
+        pt = geom if gtype == "Point" else (geom[0] if gtype == "MultiPoint" and geom else None)
+        if not pt:
+            continue
+        fx, fy = round(pt[0], 5), round(pt[1], 5)
+        nearest_uid = None
+        nearest_dist = 1e9
+        for r in exposed_roads:
+            d = haversine_m(fx, fy, r["mid"][0], r["mid"][1])
+            if d < nearest_dist:
+                nearest_dist = d
+                nearest_uid = r["uid"]
+        facilities.append(
+            {
+                "id": int(row["fid"]),
+                "name": (row["name"] or "").strip() or (row["fclass"] or "Équipement"),
+                "fclass": row["fclass"] or "facility",
+                "lon": fx,
+                "lat": fy,
+                "road_uid": nearest_uid,
+                "dist_road_m": round(nearest_dist, 1),
+            }
+        )
+
+    # 5. Study area boundaries (Tunis & Ariana)
+    study_areas = []
+    for row in conn.execute("SELECT NAME_1, geom FROM study_area"):
+        gtype, geom = parse_gpkg_geom(row["geom"])
+        rings = []
+        if gtype == "Polygon" and geom:
+            rings.append(simplify_line(geom[0], 45))
+        elif gtype == "MultiPolygon" and geom:
+            for poly in geom[:2]:
+                if poly and poly[0]:
+                    rings.append(simplify_line(poly[0], 45))
+        if rings:
+            study_areas.append({"name": row["NAME_1"] or "Zone d'étude", "rings": rings})
+
     conn.close()
 
     ml_model = json.loads(MODEL_PATH.read_text(encoding="utf-8"))
@@ -299,7 +365,7 @@ def export_all() -> dict:
         "arcgis": {
             "portalUrl": "https://supcom.maps.arcgis.com",
             "webMapId": "7a5696851f49435fb6dc97256584b069",
-            "roadSegmentsUrl": "https://services-eu1.arcgis.com/Vx1BvPxWQ9O0WzWh/arcgis/rest/services/SafeRoute_road_segments/FeatureServer/0",
+            "roadSegmentsUrl": "https://services-eu1.arcgis.com/Vx1BvPxWQ9O0WzWh/arcgis/rest/services/SafeRoute_road_segments/FeatureServer/4",
             "surveyFormUrl": "https://survey123.arcgis.com/share/fe09e26588494eb18e461f6c4e2f00ad?portalUrl=https://supcom.maps.arcgis.com",
             "surveyLayerUrl": "https://services-eu1.arcgis.com/Vx1BvPxWQ9O0WzWh/arcgis/rest/services/survey123_fe09e26588494eb18e461f6c4e2f00ad_form/FeatureServer/0",
         },
@@ -307,13 +373,16 @@ def export_all() -> dict:
         "ml_model": ml_model,
         "exposed_roads": exposed_roads,
         "hazard_zones": hazard_zones,
+        "facilities": facilities,
+        "study_areas": study_areas,
     }
 
     js_text = "window.SAFEROUTE_DATA = " + json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + ";\n"
     OUT_JS.write_text(js_text, encoding="utf-8")
     print(
         f"Exported {OUT_JS.name}: {OUT_JS.stat().st_size:,} bytes | "
-        f"{len(places)} zones | {len(exposed_roads)} exposed roads | {len(hazard_zones)} hazard polygons"
+        f"{len(places)} zones | {len(exposed_roads)} exposed roads | {len(hazard_zones)} hazard polygons | "
+        f"{len(facilities)} facilities | {len(study_areas)} study areas"
     )
     return payload
 

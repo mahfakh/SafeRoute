@@ -269,9 +269,9 @@
         <div class="kpi-sub" id="kpiCritSub">Sur 497 tronçons exposés RP50</div>
       </article>
       <article class="kpi-card">
-        <div class="kpi-label">Signalements Citoyens</div>
-        <div class="kpi-val" id="kpiReports">0</div>
-        <div class="kpi-sub" id="kpiReportsSub">Survey123 + Carte interactive</div>
+        <div class="kpi-label">Équipements &amp; Signalements</div>
+        <div class="kpi-val" id="kpiFacilitiesRisk">0 / 353</div>
+        <div class="kpi-sub"><span id="kpiReports">0</span> signalement(s) · Équipements à risque (&le;250m)</div>
       </article>
     </section>
 
@@ -281,8 +281,10 @@
       <div class="map-panel">
         <div class="map-toolbar">
           <div class="map-toolbar-left">
-            <span class="chip on" id="toggleRoads"><span class="dot" style="background:#06b6d4"></span>Routes ML (497)</span>
+            <span class="chip on" id="toggleRoads"><span class="dot" style="background:#06b6d4"></span>Routes ML</span>
             <span class="chip on" id="toggleHazard"><span class="dot" style="background:#38bdf8"></span>Zones Aléa RP50</span>
+            <span class="chip on" id="toggleFacilities"><span class="dot" style="background:#a855f7"></span>Équipements (353)</span>
+            <span class="chip on" id="toggleStudyArea"><span class="dot" style="background:#94a3b8"></span>Zone d'étude</span>
             <span class="chip on" id="toggleWeather"><span class="dot" style="background:#fbbf24"></span>Stations Météo</span>
             <span class="chip on" id="toggleReports"><span class="dot" style="background:#f87171"></span>Signalements</span>
           </div>
@@ -391,7 +393,10 @@
               <p class="muted" style="margin:0 0 8px;">
                 Connectez-vous à ArcGIS Online (<code>supcom.maps.arcgis.com</code>) pour synchroniser les signalements de la couche <code>Enquête sans titre_form</code>.
               </p>
-              <button class="btn small" id="btnSyncSurvey">Synchroniser Survey123</button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn small" id="btnSyncSurvey">Synchroniser Survey123</button>
+                <button class="btn small accent" id="btnSeedDemoReports">Charger signalements démo (Phase 3.2)</button>
+              </div>
             </div>
 
             <div class="subcard">
@@ -541,8 +546,21 @@
         modeTag.className = "badge " + avgClass.cls;
 
         renderRecommendations(zone, target, avg, maxP, inp);
+        renderFacilitiesRisk();
         renderRoadList();
         renderRoadLayer();
+        renderFacilitiesLayer();
+      }
+
+      function renderFacilitiesRisk() {
+        const roadMap = new Map(state.scoredRoads.map((r) => [r.uid, r]));
+        let atRisk = 0;
+        (DATA.facilities || []).forEach((f) => {
+          const r = roadMap.get(f.road_uid);
+          if (r && f.dist_road_m <= 250 && r.prob >= 0.25) atRisk += 1;
+        });
+        const total = (DATA.facilities || []).length;
+        document.getElementById("kpiFacilitiesRisk").textContent = `${atRisk} / ${total}`;
       }
 
       function renderRecommendations(zone, target, avg, maxP, inp) {
@@ -925,15 +943,17 @@
           ]);
           state.esri = { Map, MapView, GraphicsLayer, Graphic, FeatureLayer, WebMap };
 
+          const studyAreaLayer = new GraphicsLayer({ title: "Limites Zone d'Étude" });
           const hazardLayer = new GraphicsLayer({ title: "Zones Aléa RP50" });
           const roadLayer = new GraphicsLayer({ title: "Routes Exposées (ML)" });
+          const facilityLayer = new GraphicsLayer({ title: "Équipements (353)" });
           const weatherLayer = new GraphicsLayer({ title: "Stations Météo" });
           const reportLayer = new GraphicsLayer({ title: "Signalements Citoyens" });
-          state.layers = { hazardLayer, roadLayer, weatherLayer, reportLayer };
+          state.layers = { studyAreaLayer, hazardLayer, roadLayer, facilityLayer, weatherLayer, reportLayer };
 
           const map = new Map({
             basemap: "osm",
-            layers: [hazardLayer, roadLayer, weatherLayer, reportLayer]
+            layers: [studyAreaLayer, hazardLayer, roadLayer, facilityLayer, weatherLayer, reportLayer]
           });
           state.map = map;
 
@@ -949,11 +969,13 @@
 
           await view.when();
           state.mapReady = true;
-          document.getElementById("mapStatusText").textContent = "Carte ArcGIS Maps SDK 5.2 prête · Couches RP50 & ML chargées";
+          document.getElementById("mapStatusText").textContent = "Carte ArcGIS Maps SDK 5.2 prête · Couches RP50, Équipements & ML chargées";
 
+          renderStudyAreaLayer();
           renderHazardLayer();
           renderWeatherStations();
           renderRoadLayer();
+          renderFacilitiesLayer();
           renderReportsLayer();
 
           view.on("click", (evt) => {
@@ -1044,19 +1066,75 @@
               grid_id: r.grid_id,
               len_m: r.len_m,
               depth_m: r.depth_m,
+              dist_water: r.dist_water ?? "—",
               frac_pct: (r.frac * 100).toFixed(1),
               prob_pct: (r.prob * 100).toFixed(1),
-              level: r.risk.label
+              level: r.risk.label,
+              roadmap_status: r.prob >= 0.75 ? "Blocked" : r.prob >= 0.5 ? "High risk" : r.prob >= 0.25 ? "Watch" : "Safe",
+              at_risk: r.prob >= 0.25 ? "Oui" : "Non"
             },
             popupTemplate: {
               title: "{name}",
               content:
-                "Risque ML : <b>{prob_pct}% ({level})</b><br>" +
-                "Type : {fclass} · Longueur : {len_m} m<br>" +
-                "Profondeur RP50 max : <b>{depth_m} m</b> ({frac_pct}% exposé)"
+                "Statut : <b>{roadmap_status}</b> · Risque ML (p_blocked) : <b>{prob_pct}% ({level})</b><br>" +
+                "À risque : <b>{at_risk}</b> · Type : {fclass} · Longueur : {len_m} m<br>" +
+                "Profondeur RP50 max : <b>{depth_m} m</b> ({frac_pct}% exposé) · dist_water : <b>{dist_water} m</b>"
             }
           })
         );
+        layer.addMany(graphics);
+      }
+
+      function renderStudyAreaLayer() {
+        if (!state.mapReady || !DATA.study_areas) return;
+        const { Graphic } = state.esri;
+        const layer = state.layers.studyAreaLayer;
+        layer.removeAll();
+        const graphics = DATA.study_areas.map((sa) =>
+          new Graphic({
+            geometry: { type: "polygon", rings: sa.rings, spatialReference: { wkid: 4326 } },
+            symbol: {
+              type: "simple-fill",
+              color: [148, 163, 184, 0.04],
+              outline: { color: [148, 163, 184, 0.7], width: 1.5, style: "dash" }
+            },
+            attributes: { name: sa.name },
+            popupTemplate: { title: "Gouvernorat : {name}", content: "Périmètre d'étude SafeRoute Tunis–Ariana" }
+          })
+        );
+        layer.addMany(graphics);
+      }
+
+      function renderFacilitiesLayer() {
+        if (!state.mapReady || !DATA.facilities) return;
+        const { Graphic } = state.esri;
+        const layer = state.layers.facilityLayer;
+        layer.removeAll();
+        const roadMap = new Map(state.scoredRoads.map((r) => [r.uid, r]));
+        const graphics = DATA.facilities.map((f) => {
+          const r = roadMap.get(f.road_uid);
+          const exposed = r && f.dist_road_m <= 250 && r.prob >= 0.25;
+          return new Graphic({
+            geometry: { type: "point", longitude: f.lon, latitude: f.lat },
+            symbol: {
+              type: "simple-marker",
+              color: exposed ? [249, 115, 22, 0.92] : [168, 85, 247, 0.85],
+              size: exposed ? 8 : 6,
+              outline: { color: [15, 23, 42, 0.9], width: 1 }
+            },
+            attributes: {
+              name: f.name,
+              fclass: f.fclass,
+              dist_road_m: f.dist_road_m,
+              road_name: r ? r.name : "—",
+              road_risk: r ? (r.prob * 100).toFixed(1) + "%" : "—"
+            },
+            popupTemplate: {
+              title: "{name} ({fclass})",
+              content: "Route exposée la plus proche : <b>{road_name}</b> ({dist_road_m} m)<br>Risque ML de la route : <b>{road_risk}</b>"
+            }
+          });
+        });
         layer.addMany(graphics);
       }
 
@@ -1104,8 +1182,21 @@
       }
       bindToggle("toggleRoads", "roadLayer");
       bindToggle("toggleHazard", "hazardLayer");
+      bindToggle("toggleFacilities", "facilityLayer");
+      bindToggle("toggleStudyArea", "studyAreaLayer");
       bindToggle("toggleWeather", "weatherLayer");
       bindToggle("toggleReports", "reportLayer");
+
+      document.getElementById("btnSeedDemoReports").addEventListener("click", () => {
+        const demos = [
+          [36.8065, 10.1815, "Accumulation d'eau", "Élevée", "Avenue Habib Bourguiba — bas-côté inondé"],
+          [36.8625, 10.1955, "Route inondée", "Critique", "Ariana Centre — passage difficile"],
+          [36.8981, 10.1872, "Route fermée", "Critique", "Raoued / Enkhilet — coupure signalée"],
+          [36.8142, 10.0615, "Accumulation d'eau", "Modérée", "Manouba — ralentissement pluie"],
+          [36.7485, 10.2381, "Route inondée", "Élevée", "Ben Arous — zone industrielle"]
+        ];
+        demos.forEach((d) => addReport(d[0], d[1], d[2], d[3], d[4], "Démo Phase 3.2"));
+      });
 
       // Connect ArcGIS Online (Load SafeRoute_road_segments_2 + Survey123 FeatureLayer)
       async function connectArcGISOnline() {

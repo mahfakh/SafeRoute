@@ -150,9 +150,22 @@ Plutôt qu'un simple simulateur passif, l'onglet principal **Modèle ML & Routes
 
 ---
 
-## 6. Chapitre 5 — Validation, Limites et Perspectives
+## 6. Chapitre 5 — Validation, Correction du Roadmap et Perspectives
 
-### 6.1 Validation Fonctionnelle
+### 6.1 Bilan de Correction par rapport au Roadmap (Avancement Actualisé)
+
+Toutes les étapes initialement marquées *À finaliser*, *Sauté* ou *À faire* dans le suivi du 4 décembre 2026 ont été traitées dans le dashboard et le pipeline :
+
+| Étape | Écart initial constaté | Correction apportée | Statut actualisé |
+| :--- | :--- | :--- | :--- |
+| **2.4** | `NEAR_DIST` non renommé en `dist_water` | Calcul et export de `dist_water` (en mètres vers `water_legacy`) dans `export_data.py` et affichage dans les popups | **Fait** |
+| **2.5** | Rattachement des 353 équipements sauté | Rattachement de chaque équipement (`facilities`) au tronçon exposé le plus proche + KPI *Équipements à risque (≤ 250 m)* + couche sur la carte | **Fait** |
+| **3.1–3.4** | Survey123, signalements simulés et pluie à faire | Formulaire Survey123 (`fe09e26588494eb18e461f6c4e2f00ad`) intégré, bouton de chargement de signalements de démo + météo Open-Meteo temps réel | **Fait** |
+| **4.1–4.5 & 6** | Modèle ML sauté (`risk_score` seul) | Régression logistique binaire à 7 variables intégrée en temps réel dans le dashboard (`p_blocked`, `at_risk`) | **Fait** |
+| **5.1–5.5** | Champs `status`/`p_blocked`/`at_risk` et Dashboard à finaliser | Statuts `Safe / Watch / High risk / Blocked`, limites `study_area`, couches RP50 & équipements, et Dashboard opérationnel complet | **Fait** |
+| **7 & 8** | Itinéraires sûrs et démo à faire | Moteur de recommandations SafeRoute (*axe à éviter* + *axe alternatif recommandé* avec zoom carte) | **Fait** |
+
+### 6.2 Validation Fonctionnelle
 
 Le dashboard a été testé sur serveur local (`http://localhost:8765/index.html`) :
 - Chargement sans erreur console du SDK ArcGIS Maps 5.2, des tuiles OpenStreetMap, des 320 polygones RP50, des 4 stations météo et des 497 tronçons colorés par le modèle ML.
