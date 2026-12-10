@@ -1,0 +1,51 @@
+{
+  "model_type": "standard-library logistic regression",
+  "features": [
+    "precipitation_24h_scenario_mm",
+    "precipitation_72h_scenario_mm",
+    "temperature_max_c",
+    "wind_speed_max_kmh",
+    "rp50_max_depth_m",
+    "road_exposure_fraction",
+    "road_length_m"
+  ],
+  "means": [
+    5.396004937499947,
+    12.408356187500138,
+    24.811162500000314,
+    18.940140624999984,
+    0.16927167187499664,
+    0.08819165937500002,
+    160.92623437500058
+  ],
+  "scales": [
+    7.838295718235233,
+    15.937186012204165,
+    7.562856650174703,
+    6.161637666256487,
+    0.5919893206045878,
+    0.2747473075148809,
+    284.21684701156494
+  ],
+  "weights": [
+    0.7395308188152789,
+    0.5744527993728384,
+    -0.006685045417800822,
+    -0.016600114687106985,
+    1.1549690608695071,
+    0.1867684710928439,
+    -0.005111544801295813
+  ],
+  "bias": -5.506457211462292,
+  "target": "synthetic_flood_proxy_label",
+  "label_source": "SYNTHETIC_RULE_v1",
+  "training_rows": 64000,
+  "test_rows": 16000,
+  "temporal_split_after": "2024-05-29",
+  "synthetic_test_metrics": {
+    "accuracy": 0.9884,
+    "precision": 0.8704,
+    "recall": 0.706
+  },
+  "warning": "Metrics only compare model with a synthetic procedural label; they do not validate real flood, road impact, or closure prediction. Never use operationally."
+}

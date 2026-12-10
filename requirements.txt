@@ -1,0 +1,12 @@
+# SafeRoute Tunis-Ariana — Dépendances Python
+#
+# Le pipeline principal (export_data.py, build_dashboard.py,
+# train_synthetic_baseline.py, generate_synthetic_training_data.py)
+# utilise uniquement la bibliothèque standard de Python 3.10+
+# (sqlite3, struct, math, json, csv, random, pathlib).
+#
+# Aucune installation pip n'est requise pour lancer le dashboard.
+#
+# Dépendances optionnelles (uniquement si vous modifiez le GeoPackage source) :
+# gdal>=3.6
+# geopandas>=0.14
